@@ -1,7 +1,10 @@
 import { handleStandaloneRequest } from './handler';
 import { cubeMetadata, tableReference } from './fixture';
+import { convertPxGrafResponseToView, IQueryVisualizationResponse } from '@statisticsfinland/pxvisualizer';
 import { FilterType } from 'types/query';
+import { IEditorContentsResponse } from 'types/editorContentsResponse';
 import { VisualizationType } from 'types/visualizationType';
+import { getVisualizationSettingVisibility } from 'utils/editorHelpers';
 
 const query = {
     tableReference,
@@ -29,7 +32,66 @@ describe('standalone API', () => {
             filters: { Year: { type: FilterType.Top, query: 2 }, Area: { type: FilterType.Item, query: ['south', 'total'] } },
             virtualValueDefinitions: { Area: ['total'] },
         }));
-        expect(result).toEqual({ Year: ['2022', '2023'], Area: ['south', 'total'], Measure: ['population', 'households'] });
+        expect(result).toEqual({ Year: ['2023', '2024'], Area: ['south', 'total'], Measure: ['population', 'households'] });
+    });
+
+    it.each([
+        [0, []],
+        [-1, []],
+        [1, ['2024']],
+        [3, ['2022', '2023', '2024']],
+        [5, ['2022', '2023', '2024']],
+    ])('selects the last %i values with a top filter', async (count, expected) => {
+        const result = await handleStandaloneRequest('POST', 'creation/filter-dimension', JSON.stringify({
+            tableReference, filters: { Year: { type: FilterType.Top, query: count } },
+        }));
+        expect(result).toHaveProperty('Year', expected);
+    });
+
+    it('includes virtual values in top filter ordering', async () => {
+        const result = await handleStandaloneRequest('POST', 'creation/filter-dimension', JSON.stringify({
+            tableReference,
+            filters: { Year: { type: FilterType.Top, query: 2 } },
+            virtualValueDefinitions: { Year: ['virtual'] },
+        }));
+        expect(result).toHaveProperty('Year', ['2024', 'virtual']);
+    });
+
+    it.each([
+        ['2023', ['2023', '2024']],
+        ['missing', []],
+    ])('selects values from %s only when the code exists', async (code, expected) => {
+        const result = await handleStandaloneRequest('POST', 'creation/filter-dimension', JSON.stringify({
+            tableReference, filters: { Year: { type: FilterType.From, query: code } },
+        }));
+        expect(result).toHaveProperty('Year', expected);
+    });
+
+    it.each([
+        ['or', ['north']],
+        ['North', []],
+        ['NORTH', []],
+        ['[invalid', []],
+    ])('matches regex %s against case-sensitive codes only', async (pattern, expected) => {
+        const result = await handleStandaloneRequest('POST', 'creation/filter-dimension', JSON.stringify({
+            tableReference, filters: { Area: { type: FilterType.Regex, query: pattern } },
+        }));
+        expect(result).toHaveProperty('Area', expected);
+    });
+
+    it('uses the top filter ordering in previews', async () => {
+        const topYears = {
+            ...query,
+            variableQueries: { ...query.variableQueries, Year: { ...query.variableQueries.Year, valueFilter: { type: FilterType.Top, query: 2 } } },
+        };
+        const preview = await handleStandaloneRequest('POST', 'creation/visualization', JSON.stringify({
+            query: topYears, language: 'en', visualizationSettings: { selectedVisualization: VisualizationType.Table },
+        }));
+        expect(preview).toHaveProperty('metaData.0.values', [
+            expect.objectContaining({ code: '2023' }),
+            expect.objectContaining({ code: '2024' }),
+        ]);
+        expect(preview).toHaveProperty('data', [2085, 2405, 2170, 2490]);
     });
 
     it('returns coherent editor options and preview data for the selected values', async () => {
@@ -49,6 +111,190 @@ describe('standalone API', () => {
         });
         expect(preview).toHaveProperty('metaData.0.values.2.code', '2024');
         expect(preview).toHaveProperty('metaData.2.values.0.contentComponent.unit.en', 'people');
+    });
+
+    it('exposes pivot only for chart types allowed by the selected dimensions', async () => {
+        const contents = await handleStandaloneRequest('POST', 'creation/editor-contents', JSON.stringify(query)) as IEditorContentsResponse;
+        const visibility = (type: VisualizationType) => {
+            const option = contents.visualizationOptions.find(item => item.type === type);
+            if (!option) throw new Error(`Missing ${type} option`);
+            return getVisualizationSettingVisibility(type, cubeMetadata.dimensions, query.variableQueries, option, {}).showPivot;
+        };
+        expect(visibility(VisualizationType.GroupVerticalBarChart)).toBe(true);
+        expect(visibility(VisualizationType.StackedHorizontalBarChart)).toBe(true);
+        expect(visibility(VisualizationType.GroupHorizontalBarChart)).toBe(false);
+        expect(visibility(VisualizationType.StackedVerticalBarChart)).toBe(false);
+        expect(visibility(VisualizationType.LineChart)).toBe(false);
+    });
+
+    it.each([
+        VisualizationType.GroupVerticalBarChart,
+        VisualizationType.StackedVerticalBarChart,
+        VisualizationType.PercentVerticalBarChart,
+        VisualizationType.GroupHorizontalBarChart,
+        VisualizationType.StackedHorizontalBarChart,
+        VisualizationType.PercentHorizontalBarChart,
+    ])('pivots the %s layout and data in metadata order', async type => {
+        const chartQuery = {
+            ...query,
+            variableQueries: {
+                ...query.variableQueries,
+                Year: { ...query.variableQueries.Year, valueFilter: { type: FilterType.Item, query: ['2022'] } },
+                Area: { ...query.variableQueries.Area, valueFilter: { type: FilterType.All } },
+                Measure: { ...query.variableQueries.Measure, valueFilter: { type: FilterType.All } },
+            },
+        };
+        const contents = await handleStandaloneRequest('POST', 'creation/editor-contents', JSON.stringify(chartQuery)) as IEditorContentsResponse;
+        expect(contents.visualizationOptions.find(option => option.type === type)?.allowManualPivot).toBe(true);
+        const preview = (pivotRequested: boolean) => handleStandaloneRequest('POST', 'creation/visualization', JSON.stringify({
+            query: chartQuery, language: 'en', visualizationSettings: { selectedVisualization: type, pivotRequested },
+        }));
+        const normal = await preview(false);
+        const pivoted = await preview(true);
+        expect(normal).toMatchObject({
+            rowVariableCodes: ['Measure'], columnVariableCodes: ['Area'],
+            metaData: [{ code: 'Year' }, { code: 'Measure' }, { code: 'Area' }],
+            data: [2000, 2320, 2640, 900, 1010, 1120],
+        });
+        expect(pivoted).toMatchObject({
+            rowVariableCodes: ['Area'], columnVariableCodes: ['Measure'],
+            metaData: [{ code: 'Year' }, { code: 'Area' }, { code: 'Measure' }],
+            data: [2000, 900, 2320, 1010, 2640, 1120],
+        });
+    });
+
+    it('respects automatic pivoting and ignores disallowed manual pivot requests', async () => {
+        const preview = (type: VisualizationType, pivotRequested: boolean) => handleStandaloneRequest('POST', 'creation/visualization', JSON.stringify({
+            query, language: 'en', visualizationSettings: { selectedVisualization: type, pivotRequested },
+        }));
+        const normal = await preview(VisualizationType.GroupVerticalBarChart, false) as IQueryVisualizationResponse;
+        const pivoted = await preview(VisualizationType.GroupVerticalBarChart, true) as IQueryVisualizationResponse;
+        expect(normal).toMatchObject({
+            rowVariableCodes: ['Area'], columnVariableCodes: ['Year'],
+            metaData: [{ code: 'Measure' }, { code: 'Area' }, { code: 'Year' }],
+            data: [2000, 2085, 2170, 2320, 2405, 2490],
+        });
+        expect(pivoted).toMatchObject({
+            rowVariableCodes: ['Year'], columnVariableCodes: ['Area'],
+            data: [2000, 2320, 2085, 2405, 2170, 2490],
+        });
+        expect(await preview(VisualizationType.GroupHorizontalBarChart, true))
+            .toEqual(await preview(VisualizationType.GroupHorizontalBarChart, false));
+        expect(convertPxGrafResponseToView(normal, {}).series.map(series => series.series.map(cell => cell.value)))
+            .toEqual([[2000, 2085, 2170], [2320, 2405, 2490]]);
+        expect(convertPxGrafResponseToView(pivoted, {}).series.map(series => series.series.map(cell => cell.value)))
+            .toEqual([[2000, 2320], [2085, 2405], [2170, 2490]]);
+    });
+
+    it('pivots from the original dimension order when automatic pivoting is not needed', async () => {
+        const chartQuery = {
+            ...query,
+            variableQueries: {
+                ...query.variableQueries,
+                Year: { ...query.variableQueries.Year, valueFilter: { type: FilterType.Item, query: ['2022'] } },
+                Measure: { ...query.variableQueries.Measure, valueFilter: { type: FilterType.All } },
+            },
+        };
+        const preview = (pivotRequested: boolean) => handleStandaloneRequest('POST', 'creation/visualization', JSON.stringify({
+            query: chartQuery, language: 'en', visualizationSettings: { selectedVisualization: VisualizationType.GroupVerticalBarChart, pivotRequested },
+        }));
+        expect(await preview(false)).toMatchObject({
+            rowVariableCodes: ['Area'], columnVariableCodes: ['Measure'],
+            data: [2000, 900, 2320, 1010],
+        });
+        expect(await preview(true)).toMatchObject({
+            rowVariableCodes: ['Measure'], columnVariableCodes: ['Area'],
+            data: [2000, 2320, 900, 1010],
+        });
+    });
+
+    it('disables pivot when a selectable leaves fewer than two multivalue dimensions', async () => {
+        const chartQuery = {
+            ...query,
+            variableQueries: { ...query.variableQueries, Area: { ...query.variableQueries.Area, selectable: true } },
+        };
+        const contents = await handleStandaloneRequest('POST', 'creation/editor-contents', JSON.stringify(chartQuery)) as IEditorContentsResponse;
+        expect(contents.visualizationOptions.find(option => option.type === VisualizationType.GroupVerticalBarChart)?.allowManualPivot).toBe(false);
+    });
+
+    it('honors chart-specific limits for virtual values', async () => {
+        const chartQuery = {
+            ...query,
+            variableQueries: {
+                ...query.variableQueries,
+                Year: { ...query.variableQueries.Year, valueFilter: { type: FilterType.Item, query: ['2022'] } },
+                Area: {
+                    ...query.variableQueries.Area, valueFilter: { type: FilterType.All },
+                    virtualValueDefinitions: [
+                        { type: 'sum', code: 'v1', operandCodes: ['north'] },
+                        { type: 'sum', code: 'v2', operandCodes: ['south'] },
+                    ],
+                },
+                Measure: { ...query.variableQueries.Measure, valueFilter: { type: FilterType.All } },
+            },
+        };
+        const contents = await handleStandaloneRequest('POST', 'creation/editor-contents', JSON.stringify(chartQuery)) as IEditorContentsResponse;
+        expect(contents.visualizationOptions.find(option => option.type === VisualizationType.GroupVerticalBarChart)?.allowManualPivot).toBe(false);
+        expect(contents.visualizationOptions.find(option => option.type === VisualizationType.StackedHorizontalBarChart)?.allowManualPivot).toBe(true);
+    });
+
+    it.each([
+        [6, true],
+        [7, false],
+    ])('allows stacked-chart pivoting with %i virtual values only below ten total values', async (virtualValueCount, expected) => {
+        const chartQuery = {
+            ...query,
+            variableQueries: {
+                ...query.variableQueries,
+                Year: { ...query.variableQueries.Year, valueFilter: { type: FilterType.Item, query: ['2022'] } },
+                Area: {
+                    ...query.variableQueries.Area,
+                    valueFilter: { type: FilterType.All },
+                    virtualValueDefinitions: Array.from({ length: virtualValueCount }, (_, index) => ({
+                        type: 'sum', code: `virtual-${index}`, operandCodes: ['north'],
+                    })),
+                },
+                Measure: { ...query.variableQueries.Measure, valueFilter: { type: FilterType.All } },
+            },
+        };
+        const contents = await handleStandaloneRequest('POST', 'creation/editor-contents', JSON.stringify(chartQuery)) as IEditorContentsResponse;
+        expect(contents.visualizationOptions.find(option => option.type === VisualizationType.StackedHorizontalBarChart)?.allowManualPivot).toBe(expected);
+    });
+
+    it('keeps selectable dimensions outside the pivot and groups their data', async () => {
+        const chartQuery = {
+            ...query,
+            variableQueries: {
+                ...query.variableQueries,
+                Year: { ...query.variableQueries.Year, selectable: true },
+                Area: { ...query.variableQueries.Area, valueFilter: { type: FilterType.All } },
+                Measure: { ...query.variableQueries.Measure, valueFilter: { type: FilterType.All } },
+            },
+        };
+        const contents = await handleStandaloneRequest('POST', 'creation/editor-contents', JSON.stringify(chartQuery)) as IEditorContentsResponse;
+        expect(contents.visualizationOptions.find(option => option.type === VisualizationType.GroupHorizontalBarChart)?.allowManualPivot).toBe(true);
+        const result = await handleStandaloneRequest('POST', 'creation/visualization', JSON.stringify({
+            query: chartQuery, language: 'en', visualizationSettings: { selectedVisualization: VisualizationType.GroupHorizontalBarChart, pivotRequested: false },
+        })) as IQueryVisualizationResponse;
+        expect(result).toMatchObject({
+            selectableVariableCodes: ['Year'],
+            rowVariableCodes: ['Measure'], columnVariableCodes: ['Area'],
+            metaData: [{ code: 'Year' }, { code: 'Measure' }, { code: 'Area' }],
+            data: [2000, 2320, 2640, 900, 1010, 1120, 2085, 2405, 2725, 935, 1045, 1155, 2170, 2490, 2810, 970, 1080, 1190],
+        });
+        expect(convertPxGrafResponseToView(result, { Year: ['2023'] }).series.map(series => series.series.map(cell => cell.value)))
+            .toEqual([[2085, 2405, 2725], [935, 1045, 1155]]);
+    });
+
+    it('preserves explicit table layout settings', async () => {
+        const preview = await handleStandaloneRequest('POST', 'creation/visualization', JSON.stringify({
+            query, language: 'en', visualizationSettings: {
+                selectedVisualization: VisualizationType.Table,
+                rowVariableCodes: ['Area'],
+                columnVariableCodes: ['Year', 'Measure'],
+            },
+        }));
+        expect(preview).toMatchObject({ rowVariableCodes: ['Area'], columnVariableCodes: ['Year', 'Measure'] });
     });
 
     it('keeps sample values stable when other values are filtered out', async () => {

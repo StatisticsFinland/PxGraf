@@ -27,12 +27,15 @@ const selectValues = (dimension: IDimension, filter?: IValueFilter, virtualCodes
     switch (filter?.type) {
         case FilterType.Item: return codes.filter(code => selected.includes(code));
         case FilterType.InverseItem: return codes.filter(code => !selected.includes(code));
-        case FilterType.Top: return codes.slice(0, Number(filter.query) || 0);
-        case FilterType.From: return codes.slice(Math.max(0, codes.indexOf(String(filter.query))));
+        case FilterType.Top: return codes.slice(Math.max(0, codes.length - (Number(filter.query) || 0)));
+        case FilterType.From: {
+            const index = codes.indexOf(String(filter.query));
+            return index < 0 ? [] : codes.slice(index);
+        }
         case FilterType.Regex: {
             try {
-                const pattern = new RegExp(String(filter.query ?? ''), 'i');
-                return codes.filter(code => pattern.test(code) || pattern.test(dimension.values.find(value => value.code === code)?.name.en ?? ''));
+                const pattern = new RegExp(String(filter.query ?? ''));
+                return codes.filter(code => pattern.test(code));
             } catch {
                 return [];
             }
@@ -59,6 +62,67 @@ const selectedDimensions = (request: CubeRequest) => {
     });
 };
 
+type SelectedDimension = ReturnType<typeof selectedDimensions>[number];
+
+const multiValueDimensions = (selected: SelectedDimension[]) =>
+    selected.filter(({ codes, selectable }) => !selectable && codes.length > 1);
+
+const canPivot = (type: VisualizationType, selected: SelectedDimension[]): boolean => {
+    const multi = multiValueDimensions(selected);
+    if (multi.length !== 2) return false;
+    const counts = multi.map(({ codes }) => codes.length);
+    const time = selected.find(({ dimension }) => dimension.type === EDimensionType.Time);
+    const timeCount = time?.selectable ? 1 : time?.codes.length ?? 0;
+    switch (type) {
+        case VisualizationType.GroupVerticalBarChart:
+            return counts.every(count => count <= 4);
+        case VisualizationType.GroupHorizontalBarChart:
+            return timeCount <= 1 && counts.every(count => count <= 4);
+        case VisualizationType.StackedVerticalBarChart:
+        case VisualizationType.PercentVerticalBarChart:
+            return timeCount === 1 && counts.every(count => count < 10);
+        case VisualizationType.StackedHorizontalBarChart:
+        case VisualizationType.PercentHorizontalBarChart:
+            return counts.every(count => count < 10);
+        default:
+            return false;
+    }
+};
+
+const chartLayout = (type: VisualizationType, selected: SelectedDimension[], pivotRequested: boolean) => {
+    const multi = multiValueDimensions(selected);
+    if (multi.length !== 2) return undefined;
+    const [first, second] = multi;
+    const firstOrdinal = [EDimensionType.Time, EDimensionType.Ordinal].includes(first.dimension.type);
+    const secondOrdinal = [EDimensionType.Time, EDimensionType.Ordinal].includes(second.dimension.type);
+    let autoPivot: boolean;
+    switch (type) {
+        case VisualizationType.GroupVerticalBarChart:
+            autoPivot = (firstOrdinal && !secondOrdinal && first.codes.length < 5 && second.codes.length < 5)
+                || first.codes.length > second.codes.length;
+            break;
+        case VisualizationType.StackedVerticalBarChart:
+        case VisualizationType.PercentVerticalBarChart:
+            autoPivot = firstOrdinal !== secondOrdinal ? firstOrdinal : first.codes.length > second.codes.length;
+            break;
+        case VisualizationType.GroupHorizontalBarChart:
+            autoPivot = (second.dimension.type === EDimensionType.Time && second.codes.length === 2)
+                || second.codes.length < first.codes.length;
+            break;
+        case VisualizationType.StackedHorizontalBarChart:
+        case VisualizationType.PercentHorizontalBarChart:
+            autoPivot = second.codes.length < first.codes.length;
+            break;
+        default:
+            return undefined;
+    }
+    const transpose = autoPivot !== (pivotRequested && canPivot(type, selected));
+    return {
+        rowVariableCodes: [multi[transpose ? 1 : 0].dimension.code],
+        columnVariableCodes: [multi[transpose ? 0 : 1].dimension.code],
+    };
+};
+
 const editorContents = (request: CubeRequest): IEditorContentsResponse => {
     const dimensions = selectedDimensions(request);
     const size = dimensions.reduce((count, { codes }) => count * codes.length, 1);
@@ -68,7 +132,10 @@ const editorContents = (request: CubeRequest): IEditorContentsResponse => {
         maximumSupportedSize: 1000,
         maximumHeaderLength: 120,
         headerText: size === 0 ? { en: '', fi: '', sv: '' } : request.chartHeaderEdit ?? { en: 'Population sample', fi: 'Vaestoesimerkki', sv: 'Befolkningsexempel' },
-        visualizationOptions: size === 0 ? [] : visualizationOptions,
+        visualizationOptions: size === 0 ? [] : visualizationOptions.map(option => ({
+            ...option,
+            allowManualPivot: canPivot(option.type, dimensions),
+        })),
         visualizationRejectionReasons: {},
         publicationWebhookEnabled: true,
     };
@@ -80,7 +147,19 @@ const visualization = (request: PreviewRequest): IQueryVisualizationResponse => 
     const settings = request.visualizationSettings;
     const type = settings?.selectedVisualization ?? VisualizationType.LineChart;
     if (!Object.values(VisualizationType).includes(type)) throw new Error('Unknown standalone visualization');
-    const metaData: IQueryVisualizationResponse['metaData'] = selected.map(({ dimension, codes }) => ({
+    const layout = chartLayout(type, selected, settings.pivotRequested ?? false);
+    const selectableVariableCodes = selected.filter(item => item.selectable && item.codes.length > 0).map(item => item.dimension.code);
+    const rowVariableCodes = layout?.rowVariableCodes ?? (type === VisualizationType.Table
+        ? settings.rowVariableCodes ?? ['Year', 'Area', 'Measure']
+        : selected.filter(item => !item.selectable && item.dimension.type !== EDimensionType.Content).map(item => item.dimension.code));
+    const columnVariableCodes = layout?.columnVariableCodes ?? (type === VisualizationType.Table ? settings.columnVariableCodes ?? [] : ['Measure']);
+    const ordered = layout ? [
+        ...selected.filter(item => !item.selectable && !rowVariableCodes.includes(item.dimension.code) && !columnVariableCodes.includes(item.dimension.code)),
+        ...selected.filter(item => item.selectable),
+        ...selected.filter(item => rowVariableCodes.includes(item.dimension.code)),
+        ...selected.filter(item => columnVariableCodes.includes(item.dimension.code)),
+    ] : selected;
+    const metaData: IQueryVisualizationResponse['metaData'] = ordered.map(({ dimension, codes }) => ({
         code: dimension.code,
         name: dimension.name,
         note: null,
@@ -105,21 +184,20 @@ const visualization = (request: PreviewRequest): IQueryVisualizationResponse => 
             };
         }),
     }));
-    const [years, areas, measures] = selected.map(item => item.codes);
     const allCodes = selected.map(({ dimension }) => [
         ...dimension.values.map(value => value.code),
         ...(request.query.variableQueries?.[dimension.code]?.virtualValueDefinitions?.map(definition => definition.code) ?? []),
     ]);
-    const data = years.flatMap(year => areas.flatMap(area => measures.map(measure =>
-        measure === 'households'
-            ? 900 + allCodes[0].indexOf(year) * 35 + allCodes[1].indexOf(area) * 110
-            : 2000 + allCodes[0].indexOf(year) * 85 + allCodes[1].indexOf(area) * 320
-    )));
-    const selectableVariableCodes = selected.filter(item => item.selectable && item.codes.length > 0).map(item => item.dimension.code);
-    const rowVariableCodes = type === VisualizationType.Table
-        ? settings.rowVariableCodes ?? ['Year', 'Area', 'Measure']
-        : selected.filter(item => !item.selectable && item.dimension.type !== EDimensionType.Content).map(item => item.dimension.code);
-    const columnVariableCodes = type === VisualizationType.Table ? settings.columnVariableCodes ?? [] : ['Measure'];
+    const coordinates = ordered.reduce<Record<string, string>[]>(
+        (combinations, { dimension, codes }) => combinations.flatMap(combination =>
+            codes.map(code => ({ ...combination, [dimension.code]: code }))),
+        [{}],
+    );
+    const data = coordinates.map(({ Year, Area, Measure }) =>
+        Measure === 'households'
+            ? 900 + allCodes[0].indexOf(Year) * 35 + allCodes[1].indexOf(Area) * 110
+            : 2000 + allCodes[0].indexOf(Year) * 85 + allCodes[1].indexOf(Area) * 320
+    );
     return {
         tableReference,
         data,
