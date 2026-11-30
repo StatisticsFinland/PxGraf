@@ -3,6 +3,7 @@ import { cubeMetadata, tableReference } from './fixture';
 import { convertPxGrafResponseToView, IQueryVisualizationResponse } from '@statisticsfinland/pxvisualizer';
 import { FilterType } from 'types/query';
 import { IEditorContentsResponse } from 'types/editorContentsResponse';
+import { EDimensionType } from 'types/cubeMeta';
 import { VisualizationType } from 'types/visualizationType';
 import { getVisualizationSettingVisibility } from 'utils/editorHelpers';
 
@@ -118,6 +119,132 @@ describe('standalone API', () => {
         const option = contents.visualizationOptions.find(item => item.type === VisualizationType.GroupHorizontalBarChart);
         expect(option?.sortingOptions.default.map(item => item.code)).toEqual(['descending', 'ascending']);
         expect(option?.sortingOptions.pivoted.map(item => item.code)).toEqual(['descending', 'ascending']);
+    });
+
+    it('uses time as the line chart column and groups the data by area', async () => {
+        const preview = await handleStandaloneRequest('POST', 'creation/visualization', JSON.stringify({
+            query, language: 'en', visualizationSettings: { selectedVisualization: VisualizationType.LineChart },
+        })) as IQueryVisualizationResponse;
+        expect(preview).toMatchObject({
+            rowVariableCodes: ['Area'], columnVariableCodes: ['Year'],
+            metaData: [{ code: 'Measure' }, { code: 'Area' }, { code: 'Year' }],
+            data: [2000, 2085, 2170, 2320, 2405, 2490],
+        });
+        expect(convertPxGrafResponseToView(preview, {}).series.map(series => series.series.map(cell => cell.value)))
+            .toEqual([[2000, 2085, 2170], [2320, 2405, 2490]]);
+    });
+
+    it.each([
+        [['2023', '2024'], 'Year', '2023-01-01T00:00:00Z'],
+        [['2022', '2024'], 'Irregular', '2022-01-01T00:00:00Z'],
+    ])('derives line chart time settings from selected years %s', async (years, interval, startingPoint) => {
+        const chartQuery = {
+            ...query,
+            variableQueries: { ...query.variableQueries, Year: { ...query.variableQueries.Year, valueFilter: { type: FilterType.Item, query: years } } },
+        };
+        const preview = await handleStandaloneRequest('POST', 'creation/visualization', JSON.stringify({
+            query: chartQuery, language: 'en', visualizationSettings: { selectedVisualization: VisualizationType.LineChart },
+        }));
+        expect(preview).toMatchObject({ visualizationSettings: { timeVariableIntervals: interval, timeSeriesStartingPoint: startingPoint } });
+    });
+
+    it('uses the largest ordinal dimension when the line chart has no multivalue time dimension', async () => {
+        const [year, area] = cubeMetadata.dimensions;
+        const yearType = year.type;
+        const areaType = area.type;
+        const chartQuery = {
+            ...query,
+            variableQueries: {
+                ...query.variableQueries,
+                Year: { ...query.variableQueries.Year, valueFilter: { type: FilterType.Top, query: 2 } },
+                Area: { ...query.variableQueries.Area, valueFilter: { type: FilterType.All } },
+            },
+        };
+        try {
+            year.type = EDimensionType.Ordinal;
+            area.type = EDimensionType.Ordinal;
+            const preview = await handleStandaloneRequest('POST', 'creation/visualization', JSON.stringify({
+                query: chartQuery, language: 'en', visualizationSettings: { selectedVisualization: VisualizationType.LineChart },
+            }));
+            expect(preview).toMatchObject({
+                rowVariableCodes: ['Year'], columnVariableCodes: ['Area'],
+                metaData: [{ code: 'Measure' }, { code: 'Year', type: 'P' }, { code: 'Area', type: 'P' }],
+            });
+        } finally {
+            year.type = yearType;
+            area.type = areaType;
+        }
+    });
+
+    it.each([VisualizationType.VerticalBarChart, VisualizationType.HorizontalBarChart, VisualizationType.PieChart])(
+        'uses the non-selectable multivalue dimension as the %s column', async type => {
+            const chartQuery = {
+                ...query,
+                variableQueries: { ...query.variableQueries, Area: { ...query.variableQueries.Area, selectable: true } },
+            };
+            const preview = await handleStandaloneRequest('POST', 'creation/visualization', JSON.stringify({
+                query: chartQuery, language: 'en', visualizationSettings: { selectedVisualization: type },
+            })) as IQueryVisualizationResponse;
+            expect(preview).toMatchObject({
+                selectableVariableCodes: ['Area'], rowVariableCodes: [], columnVariableCodes: ['Year'],
+                metaData: [{ code: 'Measure' }, { code: 'Area' }, { code: 'Year' }],
+                data: [2000, 2085, 2170, 2320, 2405, 2490],
+            });
+            expect(convertPxGrafResponseToView(preview, { Area: ['south'] }).series[0].series.map(cell => cell.value))
+                .toEqual([2320, 2405, 2490]);
+        },
+    );
+
+    it.each([
+        [2, ['Year'], ['Area'], [2085, 2405, 2170, 2490]],
+        [3, ['Area'], ['Year'], [2000, 2085, 2170, 2320, 2405, 2490]],
+    ])('chooses the pyramid axis from the first dimension with %i values', async (count, rows, columns, data) => {
+        const chartQuery = {
+            ...query,
+            variableQueries: { ...query.variableQueries, Year: { ...query.variableQueries.Year, valueFilter: { type: FilterType.Top, query: count } } },
+        };
+        const preview = await handleStandaloneRequest('POST', 'creation/visualization', JSON.stringify({
+            query: chartQuery, language: 'en', visualizationSettings: { selectedVisualization: VisualizationType.PyramidChart, pivotRequested: true },
+        }));
+        expect(preview).toMatchObject({ rowVariableCodes: rows, columnVariableCodes: columns, data });
+    });
+
+    it('uses the backend scatter plot autopivot rule and ignores manual pivot', async () => {
+        const chartQuery = {
+            ...query,
+            variableQueries: {
+                ...query.variableQueries,
+                Area: { ...query.variableQueries.Area, valueFilter: { type: FilterType.Item, query: ['north'] } },
+                Measure: { ...query.variableQueries.Measure, valueFilter: { type: FilterType.All } },
+            },
+        };
+        const preview = await handleStandaloneRequest('POST', 'creation/visualization', JSON.stringify({
+            query: chartQuery, language: 'en', visualizationSettings: { selectedVisualization: VisualizationType.ScatterPlot, pivotRequested: true },
+        }));
+        expect(preview).toMatchObject({
+            rowVariableCodes: ['Measure'], columnVariableCodes: ['Year'],
+            metaData: [{ code: 'Area' }, { code: 'Measure' }, { code: 'Year' }],
+            data: [2000, 2085, 2170, 900, 935, 970],
+        });
+    });
+
+    it('rejects chart layouts without the required multivalue dimensions', async () => {
+        const chartQuery = {
+            ...query,
+            variableQueries: {
+                ...query.variableQueries,
+                Year: { ...query.variableQueries.Year, selectable: true },
+                Area: { ...query.variableQueries.Area, selectable: true },
+            },
+        };
+        for (const type of [VisualizationType.LineChart, VisualizationType.PieChart, VisualizationType.PyramidChart]) {
+            await expect(handleStandaloneRequest('POST', 'creation/visualization', JSON.stringify({
+                query: chartQuery, language: 'en', visualizationSettings: { selectedVisualization: type },
+            }))).rejects.toThrow('requires');
+        }
+        await expect(handleStandaloneRequest('POST', 'creation/visualization', JSON.stringify({
+            query, language: 'en', visualizationSettings: { selectedVisualization: VisualizationType.PieChart },
+        }))).rejects.toThrow('requires one non-selectable multivalue dimension');
     });
 
     it('exposes pivot only for chart types allowed by the selected dimensions', async () => {
