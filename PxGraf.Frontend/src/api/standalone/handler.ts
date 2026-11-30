@@ -148,17 +148,25 @@ const visualization = (request: PreviewRequest): IQueryVisualizationResponse => 
     const type = settings?.selectedVisualization ?? VisualizationType.LineChart;
     if (!Object.values(VisualizationType).includes(type)) throw new Error('Unknown standalone visualization');
     const layout = chartLayout(type, selected, settings.pivotRequested ?? false);
-    const selectableVariableCodes = selected.filter(item => item.selectable && item.codes.length > 0).map(item => item.dimension.code);
-    const rowVariableCodes = layout?.rowVariableCodes ?? (type === VisualizationType.Table
+    const selectableVariableCodes = Object.keys(request.query.variableQueries ?? {})
+        .filter(code => selected.some(item => item.dimension.code === code && item.selectable));
+    const requestedRows = layout?.rowVariableCodes ?? (type === VisualizationType.Table
         ? settings.rowVariableCodes ?? ['Year', 'Area', 'Measure']
         : selected.filter(item => !item.selectable && item.dimension.type !== EDimensionType.Content).map(item => item.dimension.code));
-    const columnVariableCodes = layout?.columnVariableCodes ?? (type === VisualizationType.Table ? settings.columnVariableCodes ?? [] : ['Measure']);
-    const ordered = layout ? [
-        ...selected.filter(item => !item.selectable && !rowVariableCodes.includes(item.dimension.code) && !columnVariableCodes.includes(item.dimension.code)),
-        ...selected.filter(item => item.selectable),
-        ...selected.filter(item => rowVariableCodes.includes(item.dimension.code)),
-        ...selected.filter(item => columnVariableCodes.includes(item.dimension.code)),
-    ] : selected;
+    const requestedColumns = layout?.columnVariableCodes ?? (type === VisualizationType.Table ? settings.columnVariableCodes ?? [] : ['Measure']);
+    const remaining = new Map(selected.map(item => [item.dimension.code, item]));
+    const take = (codes: string[]) => codes.flatMap(code => {
+        const item = remaining.get(code);
+        if (!item) return [];
+        remaining.delete(code);
+        return [item];
+    });
+    const selectableDimensions = take(selectableVariableCodes);
+    const rowDimensions = take(requestedRows);
+    const columnDimensions = take(requestedColumns);
+    const rowVariableCodes = rowDimensions.map(item => item.dimension.code);
+    const columnVariableCodes = columnDimensions.map(item => item.dimension.code);
+    const ordered = [...remaining.values(), ...selectableDimensions, ...rowDimensions, ...columnDimensions];
     const metaData: IQueryVisualizationResponse['metaData'] = ordered.map(({ dimension, codes }) => ({
         code: dimension.code,
         name: dimension.name,

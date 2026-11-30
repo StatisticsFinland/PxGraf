@@ -293,15 +293,69 @@ describe('standalone API', () => {
             .toEqual([[2085, 2405, 2725], [935, 1045, 1155]]);
     });
 
-    it('preserves explicit table layout settings', async () => {
+    it('orders table metadata and data according to explicit axes', async () => {
         const preview = await handleStandaloneRequest('POST', 'creation/visualization', JSON.stringify({
             query, language: 'en', visualizationSettings: {
                 selectedVisualization: VisualizationType.Table,
                 rowVariableCodes: ['Area'],
                 columnVariableCodes: ['Year', 'Measure'],
             },
+        })) as IQueryVisualizationResponse;
+        expect(preview).toMatchObject({
+            rowVariableCodes: ['Area'], columnVariableCodes: ['Year', 'Measure'],
+            metaData: [{ code: 'Area' }, { code: 'Year' }, { code: 'Measure' }],
+            data: [2000, 2085, 2170, 2320, 2405, 2490],
+        });
+        expect(convertPxGrafResponseToView(preview, {}).series.map(series => series.series.map(cell => cell.value)))
+            .toEqual([[2000, 2085, 2170], [2320, 2405, 2490]]);
+    });
+
+    it('respects axis order and gives selectable dimensions precedence in table layouts', async () => {
+        const tableQuery = {
+            ...query,
+            variableQueries: {
+                ...query.variableQueries,
+                Year: { ...query.variableQueries.Year, selectable: true },
+                Measure: { ...query.variableQueries.Measure, valueFilter: { type: FilterType.All } },
+            },
+        };
+        const preview = await handleStandaloneRequest('POST', 'creation/visualization', JSON.stringify({
+            query: tableQuery, language: 'en', visualizationSettings: {
+                selectedVisualization: VisualizationType.Table,
+                rowVariableCodes: ['Year', 'Measure', 'Area'],
+                columnVariableCodes: ['Area', 'Year'],
+            },
+        })) as IQueryVisualizationResponse;
+        expect(preview).toMatchObject({
+            selectableVariableCodes: ['Year'],
+            rowVariableCodes: ['Measure', 'Area'], columnVariableCodes: [],
+            metaData: [{ code: 'Year' }, { code: 'Measure' }, { code: 'Area' }],
+            data: [2000, 2320, 900, 1010, 2085, 2405, 935, 1045, 2170, 2490, 970, 1080],
+        });
+        expect(convertPxGrafResponseToView(preview, { Year: ['2023'] }).series.map(series => series.series.map(cell => cell.value)))
+            .toEqual([[2085], [2405], [935], [1045]]);
+    });
+
+    it('uses the requested column order while keeping unassigned dimensions first', async () => {
+        const tableQuery = {
+            ...query,
+            variableQueries: {
+                ...query.variableQueries,
+                Measure: { ...query.variableQueries.Measure, valueFilter: { type: FilterType.All } },
+            },
+        };
+        const preview = await handleStandaloneRequest('POST', 'creation/visualization', JSON.stringify({
+            query: tableQuery, language: 'en', visualizationSettings: {
+                selectedVisualization: VisualizationType.Table,
+                rowVariableCodes: [],
+                columnVariableCodes: ['Measure', 'Year'],
+            },
         }));
-        expect(preview).toMatchObject({ rowVariableCodes: ['Area'], columnVariableCodes: ['Year', 'Measure'] });
+        expect(preview).toMatchObject({
+            rowVariableCodes: [], columnVariableCodes: ['Measure', 'Year'],
+            metaData: [{ code: 'Area' }, { code: 'Measure' }, { code: 'Year' }],
+            data: [2000, 2085, 2170, 900, 935, 970, 2320, 2405, 2490, 1010, 1045, 1080],
+        });
     });
 
     it('keeps sample values stable when other values are filtered out', async () => {
