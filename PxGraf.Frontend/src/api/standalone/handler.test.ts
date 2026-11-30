@@ -113,6 +113,13 @@ describe('standalone API', () => {
         expect(preview).toHaveProperty('metaData.2.values.0.contentComponent.unit.en', 'people');
     });
 
+    it('uses backend sorting codes for sortable visualizations', async () => {
+        const contents = await handleStandaloneRequest('POST', 'creation/editor-contents', JSON.stringify(query)) as IEditorContentsResponse;
+        const option = contents.visualizationOptions.find(item => item.type === VisualizationType.GroupHorizontalBarChart);
+        expect(option?.sortingOptions.default.map(item => item.code)).toEqual(['descending', 'ascending']);
+        expect(option?.sortingOptions.pivoted.map(item => item.code)).toEqual(['descending', 'ascending']);
+    });
+
     it('exposes pivot only for chart types allowed by the selected dimensions', async () => {
         const contents = await handleStandaloneRequest('POST', 'creation/editor-contents', JSON.stringify(query)) as IEditorContentsResponse;
         const visibility = (type: VisualizationType) => {
