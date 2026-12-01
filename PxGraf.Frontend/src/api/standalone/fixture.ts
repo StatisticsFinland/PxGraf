@@ -47,8 +47,8 @@ export const cubeMetadata: IMatrixMetadata = {
 };
 
 const sortingOptions = [
-    { code: 'DESCENDING', description: { en: 'Descending', fi: 'Laskeva', sv: 'Fallande' } },
-    { code: 'ASCENDING', description: { en: 'Ascending', fi: 'Nouseva', sv: 'Stigande' } },
+    { code: 'descending', description: { en: 'Descending', fi: 'Laskeva', sv: 'Fallande' } },
+    { code: 'ascending', description: { en: 'Ascending', fi: 'Nouseva', sv: 'Stigande' } },
 ];
 
 export const visualizationOptions: IVisualizationOptions[] = Object.values(VisualizationType).map(type => {
@@ -56,8 +56,7 @@ export const visualizationOptions: IVisualizationOptions[] = Object.values(Visua
         VisualizationType.StackedHorizontalBarChart, VisualizationType.PercentHorizontalBarChart, VisualizationType.PieChart].includes(type);
     return {
         type,
-        allowManualPivot: [VisualizationType.GroupVerticalBarChart, VisualizationType.StackedVerticalBarChart,
-            VisualizationType.GroupHorizontalBarChart, VisualizationType.StackedHorizontalBarChart].includes(type),
+        allowManualPivot: false,
         allowMultiselect: type === VisualizationType.LineChart || type === VisualizationType.Table,
         allowShowingDataPoints: type !== VisualizationType.Table,
         allowCuttingYAxis: type === VisualizationType.LineChart || type === VisualizationType.ScatterPlot,
