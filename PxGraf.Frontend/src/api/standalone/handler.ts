@@ -209,12 +209,17 @@ const chartLayout = (type: VisualizationType, selected: SelectedDimension[], piv
 const editorContents = (request: CubeRequest): IEditorContentsResponse => {
     const dimensions = selectedDimensions(request);
     const size = dimensions.reduce((count, { codes }) => count * codes.length, 1);
+    const defaultHeader = { en: 'Population sample', fi: 'Vaestoesimerkki', sv: 'Befolkningsexempel' };
     return {
         size,
         sizeWarningLimit: 100,
         maximumSupportedSize: 1000,
         maximumHeaderLength: 120,
-        headerText: size === 0 ? { en: '', fi: '', sv: '' } : request.chartHeaderEdit ?? { en: 'Population sample', fi: 'Vaestoesimerkki', sv: 'Befolkningsexempel' },
+        headerText: size === 0 ? { en: '', fi: '', sv: '' } : {
+            en: request.chartHeaderEdit?.en ?? defaultHeader.en,
+            fi: request.chartHeaderEdit?.fi ?? defaultHeader.fi,
+            sv: request.chartHeaderEdit?.sv ?? defaultHeader.sv,
+        },
         visualizationOptions: size === 0 ? [] : visualizationOptions.map(option => {
             const allowManualPivot = canPivot(option.type, dimensions);
             return {
@@ -316,7 +321,10 @@ const visualization = (request: PreviewRequest): IQueryVisualizationResponse => 
             timeVariableIntervals: annual ? ETimeVariableInterval.Year : ETimeVariableInterval.Irregular,
             timeSeriesStartingPoint: /^[12]\d{3}$/.test(firstYear ?? '') ? `${firstYear}-01-01T00:00:00Z` : undefined,
             sorting: settings.sorting,
-            cutYAxis: settings.cutYAxis,
+            cutValueAxis: settings.cutYAxis,
+            showLastLabel: settings.matchXLabelsToEnd,
+            defaultSelectableVariableCodes: settings.defaultSelectableVariableCodes,
+            multiselectableVariableCode: settings.multiselectableVariableCode,
             showDataPoints: settings.showDataPoints,
             markerSize: settings.markerSize,
         },

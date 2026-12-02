@@ -114,6 +114,43 @@ describe('standalone API', () => {
         expect(preview).toHaveProperty('metaData.2.values.0.contentComponent.unit.en', 'people');
     });
 
+    it.each([
+        [{ fi: 'Muokattu otsikko' }, { en: 'Population sample', fi: 'Muokattu otsikko', sv: 'Befolkningsexempel' }],
+        [{ fi: '' }, { en: 'Population sample', fi: '', sv: 'Befolkningsexempel' }],
+        [{ fi: undefined, sv: 'Redigerad rubrik' }, { en: 'Population sample', fi: 'Vaestoesimerkki', sv: 'Redigerad rubrik' }],
+    ])('merges header edits for editor contents and preview', async (chartHeaderEdit, expected) => {
+        const editedQuery = { ...query, chartHeaderEdit };
+        const contents = await handleStandaloneRequest('POST', 'creation/editor-contents', JSON.stringify(editedQuery));
+        const preview = await handleStandaloneRequest('POST', 'creation/visualization', JSON.stringify({
+            query: editedQuery, language: 'en', visualizationSettings: { selectedVisualization: VisualizationType.Table },
+        }));
+
+        expect(contents).toHaveProperty('headerText', expected);
+        expect(preview).toHaveProperty('header', expected);
+    });
+
+    it.each([true, false])('maps preview settings to renderer fields when flags are %s', async flag => {
+        const preview = await handleStandaloneRequest('POST', 'creation/visualization', JSON.stringify({
+            query,
+            language: 'en',
+            visualizationSettings: {
+                selectedVisualization: VisualizationType.Table,
+                cutYAxis: flag,
+                matchXLabelsToEnd: flag,
+                defaultSelectableVariableCodes: { Area: ['south'] },
+                multiselectableVariableCode: 'Area',
+            },
+        })) as IQueryVisualizationResponse;
+
+        expect(preview.visualizationSettings).toMatchObject({
+            cutValueAxis: flag,
+            showLastLabel: flag,
+            defaultSelectableVariableCodes: { Area: ['south'] },
+            multiselectableVariableCode: 'Area',
+        });
+        expect(preview.visualizationSettings).not.toHaveProperty('cutYAxis');
+    });
+
     it('merges partial multilingual name, unit, and source edits with the sample metadata', async () => {
         const editedQuery = {
             ...query,
