@@ -46,14 +46,7 @@ export const cubeMetadata: IMatrixMetadata = {
     ],
 };
 
-const sortingOptions = [
-    { code: 'descending', description: { en: 'Descending', fi: 'Laskeva', sv: 'Fallande' } },
-    { code: 'ascending', description: { en: 'Ascending', fi: 'Nouseva', sv: 'Stigande' } },
-];
-
 export const visualizationOptions: IVisualizationOptions[] = Object.values(VisualizationType).map(type => {
-    const sortable = [VisualizationType.HorizontalBarChart, VisualizationType.GroupHorizontalBarChart,
-        VisualizationType.StackedHorizontalBarChart, VisualizationType.PercentHorizontalBarChart, VisualizationType.PieChart].includes(type);
     return {
         type,
         allowManualPivot: false,
@@ -62,6 +55,6 @@ export const visualizationOptions: IVisualizationOptions[] = Object.values(Visua
         allowCuttingYAxis: type === VisualizationType.LineChart || type === VisualizationType.ScatterPlot,
         allowMatchXLabelsToEnd: type === VisualizationType.VerticalBarChart,
         allowSetMarkerScale: type === VisualizationType.ScatterPlot,
-        sortingOptions: { default: sortable ? sortingOptions : [], pivoted: sortable ? sortingOptions : [] },
+        sortingOptions: { default: [], pivoted: [] },
     };
 });

@@ -1,7 +1,7 @@
 import { ETimeVariableInterval, EVariableType, EVisualizationType, IQueryVisualizationResponse } from '@statisticsfinland/pxvisualizer';
 import { IFetchSavedQueryResponse, ISaveQueryResponse } from 'api/services/queries';
 import { EDimensionType, IDimension, IContentDimensionValue } from 'types/cubeMeta';
-import { IEditorContentsResponse } from 'types/editorContentsResponse';
+import { IEditorContentsResponse, IVisualizationOptions } from 'types/editorContentsResponse';
 import { FilterType, IValueFilter } from 'types/query';
 import { IVisualizationSettings } from 'types/visualizationSettings';
 import { VisualizationType } from 'types/visualizationType';
@@ -11,6 +11,25 @@ type CubeRequest = IFetchSavedQueryResponse['query'];
 type FilterRequest = { tableReference: typeof tableReference; filters: { [code: string]: IValueFilter }; virtualValueDefinitions: { [code: string]: string[] } };
 type PreviewRequest = { query: CubeRequest; language: string; visualizationSettings: IVisualizationSettings };
 type SaveRequest = { query: CubeRequest; settings: IVisualizationSettings; id: string; draft: boolean };
+type SortingOptions = IVisualizationOptions['sortingOptions'];
+type SortingOption = SortingOptions['default'][number];
+
+const sortingOption = (code: string, en: string, fi: string, sv: string): SortingOption => ({
+    code,
+    description: { en, fi, sv },
+});
+
+const descendingSorting = sortingOption('descending', 'Descending', 'Laskeva', 'Fallande');
+const ascendingSorting = sortingOption('ascending', 'Ascending', 'Nouseva', 'Stigande');
+const sumSorting = sortingOption('sum', 'Sum', 'Summa', 'Summa');
+const noSorting = sortingOption('no_sorting', 'Order is the same as in source data', 'Lähdedatan mukainen järjestys', 'Samma ordning som i källdata');
+const reversedSorting = sortingOption('reversed', 'Order is reversed from source data', 'Lähdedatalle käänteinen järjestys', 'Omvänd ordning jämfört med källdata');
+
+// Empty edits retain the base value, matching the server's CopyAndEdit behavior.
+const mergeMultilingualEdit = (base: Record<string, string>, edit?: Record<string, string>) => ({
+    ...base,
+    ...Object.fromEntries(Object.entries(edit ?? {}).filter(([, value]) => value !== '')),
+});
 
 const savedQueries = new Map<string, IFetchSavedQueryResponse>();
 let nextQueryId = 1;
@@ -89,6 +108,49 @@ const canPivot = (type: VisualizationType, selected: SelectedDimension[]): boole
     }
 };
 
+const getSortingOptions = (type: VisualizationType, selected: SelectedDimension[], allowPivot: boolean): SortingOptions => {
+    if (type === VisualizationType.HorizontalBarChart) {
+        return {
+            default: [descendingSorting, ascendingSorting, noSorting, reversedSorting],
+            pivoted: [],
+        };
+    }
+    if (type === VisualizationType.PieChart) {
+        return {
+            default: [descendingSorting, ascendingSorting, noSorting],
+            pivoted: [],
+        };
+    }
+
+    if (![VisualizationType.GroupHorizontalBarChart, VisualizationType.StackedHorizontalBarChart,
+        VisualizationType.PercentHorizontalBarChart].includes(type)) {
+        return { default: [], pivoted: [] };
+    }
+
+    const multi = multiValueDimensions(selected);
+    if (multi.length !== 2) return { default: [], pivoted: [] };
+
+    const getOptions = (pivotRequested: boolean): SortingOption[] => {
+        const rowCode = chartLayout(type, selected, pivotRequested).rowVariableCodes[0];
+        const dimension = multi.find(item => item.dimension.code === rowCode);
+        if (!dimension) return [];
+
+        const options = dimension.codes.map(code => {
+            const value = dimension.dimension.values.find(item => item.code === code);
+            return sortingOption(code, value?.name.en ?? code, value?.name.fi ?? code, value?.name.sv ?? code);
+        });
+        if (type === VisualizationType.GroupHorizontalBarChart && dimension.dimension.type === EDimensionType.Time) {
+            options.reverse();
+        }
+        return [...options, sumSorting, noSorting, reversedSorting];
+    };
+
+    return {
+        default: getOptions(false),
+        pivoted: allowPivot ? getOptions(true) : [],
+    };
+};
+
 const chartLayout = (type: VisualizationType, selected: SelectedDimension[], pivotRequested: boolean) => {
     const multi = multiValueDimensions(selected);
     if ([VisualizationType.VerticalBarChart, VisualizationType.HorizontalBarChart, VisualizationType.PieChart].includes(type)) {
@@ -153,10 +215,14 @@ const editorContents = (request: CubeRequest): IEditorContentsResponse => {
         maximumSupportedSize: 1000,
         maximumHeaderLength: 120,
         headerText: size === 0 ? { en: '', fi: '', sv: '' } : request.chartHeaderEdit ?? { en: 'Population sample', fi: 'Vaestoesimerkki', sv: 'Befolkningsexempel' },
-        visualizationOptions: size === 0 ? [] : visualizationOptions.map(option => ({
-            ...option,
-            allowManualPivot: canPivot(option.type, dimensions),
-        })),
+        visualizationOptions: size === 0 ? [] : visualizationOptions.map(option => {
+            const allowManualPivot = canPivot(option.type, dimensions);
+            return {
+                ...option,
+                allowManualPivot,
+                sortingOptions: getSortingOptions(option.type, dimensions, allowManualPivot),
+            };
+        }),
         visualizationRejectionReasons: {},
         publicationWebhookEnabled: true,
     };
@@ -202,12 +268,15 @@ const visualization = (request: PreviewRequest): IQueryVisualizationResponse => 
             const edits = request.query.variableQueries?.[dimension.code]?.valueEdits?.[code];
             return {
                 code,
-                name: edits?.nameEdit ?? value?.name ?? { en: code, fi: code, sv: code },
+                name: mergeMultilingualEdit(value?.name ?? { en: code, fi: code, sv: code }, edits?.nameEdit),
                 note: null,
                 isSum: false,
                 contentComponent: dimension.type === EDimensionType.Content ? {
-                    unit: edits?.contentComponent?.unitEdit ?? content?.unit ?? { en: 'people' },
-                    source: edits?.contentComponent?.sourceEdit ?? { en: 'Standalone sample', fi: 'Esimerkki', sv: 'Exempel' },
+                    unit: mergeMultilingualEdit(content?.unit ?? { en: 'people' }, edits?.contentComponent?.unitEdit),
+                    source: mergeMultilingualEdit(
+                        { en: 'Standalone sample', fi: 'Esimerkki', sv: 'Exempel' },
+                        edits?.contentComponent?.sourceEdit,
+                    ),
                     numberOfDecimals: content?.precision ?? 0,
                     lastUpdated: content?.lastUpdated ?? '2025-01-01T00:00:00Z',
                 } : null,
