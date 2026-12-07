@@ -666,7 +666,8 @@ namespace PxGraf.Controllers
                 string? eliminationCode = dimension.GetEliminationValueCode();
                 string? defaultCode = eliminationCode is not null && dimension.ValueCodes.Contains(eliminationCode)
                     ? eliminationCode
-                    : dimension.ValueCodes.Count > 0 ? dimension.ValueCodes[0] : null;
+                    : null;
+                defaultCode ??= dimension.ValueCodes.Count > 0 ? dimension.ValueCodes[0] : null;
                 valueFilter = new ItemFilter(defaultCode is null ? [] : [defaultCode]);
             }
 

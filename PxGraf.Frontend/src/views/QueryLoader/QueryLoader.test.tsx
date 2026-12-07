@@ -96,6 +96,17 @@ describe('Assertion tests', () => {
         expect(getByRole('alert')).not.toHaveTextContent('[object Object]');
     });
 
+    it.each([
+        ['null', null],
+        ['undefined', undefined],
+        ['number', 42],
+        ['boolean', false],
+    ])('uses the generic error for a %s rejection', async (_description, error) => {
+        (fetchSavedQuery as jest.Mock).mockRejectedValueOnce(error);
+        const { getByRole } = render(<HashRouter><QueryLoader /></HashRouter>);
+        await waitFor(() => expect(getByRole('alert')).toHaveTextContent(/^error\.queryLoad$/));
+    });
+
     it('does not expose function source when a fetch rejection is a function', async () => {
         const functionRejection = () => 'function source';
         (fetchSavedQuery as jest.Mock).mockRejectedValueOnce(functionRejection);

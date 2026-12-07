@@ -37,7 +37,7 @@ export default function QueryLoader() {
             } else if (typeof error === 'object' && error !== null) {
                 setQueryFetchError('message' in error && typeof error.message === 'string' ? error.message : '');
             } else {
-                setQueryFetchError(typeof error === 'function' ? '' : String(error));
+                setQueryFetchError(typeof error === 'string' ? error : '');
             }
         }
     }, [navigate]);
