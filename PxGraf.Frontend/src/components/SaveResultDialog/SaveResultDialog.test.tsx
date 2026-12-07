@@ -43,30 +43,14 @@ const onCloseMock = jest.fn();
 
 
 describe('Rendering test', () => {
-    it('renders correctly when closed', () => {
+    it.each([
+        ['renders correctly when closed', mockSuccessMutation, false],
+        ['renders correctly when open', mockSuccessMutation, true],
+        ['renders correctly when open with publication disabled', mockSuccessMutation, true],
+        ['renders correctly when open (draft)', mockSuccessDraftMutation, true],
+    ])('%s', (_description, mutation, open) => {
         const dom = render(
-                <SaveResultDialog mutation={mockSuccessMutation} onClose={onCloseMock} open={false} />
-        );
-        expect(dom.baseElement).toMatchSnapshot();
-    });
-
-    it('renders correctly when open', () => {
-        const dom = render(
-                <SaveResultDialog mutation={mockSuccessMutation} onClose={onCloseMock} open={true} />
-        );
-        expect(dom.baseElement).toMatchSnapshot();
-    });
-
-    it('renders correctly when open with publication disabled', () => {
-        const dom = render(
-                <SaveResultDialog mutation={mockSuccessMutation} onClose={onCloseMock} open={true} />
-        );
-        expect(dom.baseElement).toMatchSnapshot();
-    });
-
-    it('renders correctly when open (draft)', () => {
-        const dom = render(
-                <SaveResultDialog mutation={mockSuccessDraftMutation} onClose={onCloseMock} open={true} />
+                <SaveResultDialog mutation={mutation} onClose={onCloseMock} open={open} />
         );
         expect(dom.baseElement).toMatchSnapshot();
     });

@@ -29,17 +29,23 @@ export default function QueryLoader() {
         try {
             const result = await fetchSavedQuery(queryId);
             const url = `/editor/${result.query.tableReference.hierarchy.join('/')}/${result.query.tableReference.name}/`
-            navigate(url, { state: { result: result, queryId: queryId } });
+            await navigate(url, { state: { result: result, queryId: queryId } });
         } catch (error: unknown) {
             setPathProcessingState(PathProcessingState.Error);
-            setQueryFetchError(error instanceof Error ? error.message : String(error));
+            if (error instanceof Error) {
+                setQueryFetchError(error.message);
+            } else if (typeof error === 'object' && error !== null) {
+                setQueryFetchError('message' in error && typeof error.message === 'string' ? error.message : '');
+            } else {
+                setQueryFetchError(typeof error === 'function' ? '' : String(error));
+            }
         }
     }, [navigate]);
 
     useEffect(() => {
         if (!sqid) return;
         // eslint-disable-next-line react-hooks/set-state-in-effect -- setState calls in fetchQueryAndRedirect happen asynchronously after await, not synchronously in the effect body
-        fetchQueryAndRedirect(sqid);
+        void fetchQueryAndRedirect(sqid);
     }, [sqid, fetchQueryAndRedirect]);
 
     React.useEffect(() => {

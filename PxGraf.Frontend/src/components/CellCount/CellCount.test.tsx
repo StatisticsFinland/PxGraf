@@ -19,32 +19,16 @@ describe('Rendering test', () => {
 });
 
 describe('Assertion tests', () => {
-    it('shows info severity and correct count when size is within range', () => {
-        render(<CellCount maximumSize={5} size={1} warningLimit={3} />);
+    it.each([
+        [1, 'Info', 'infoText'],
+        [3, 'Warning', 'warningText'],
+        [4, 'Warning', 'warningText'],
+        [6, 'Error', 'dangerText'],
+    ])('shows the correct severity and count for size %i', (size, severity, text) => {
+        render(<CellCount maximumSize={5} size={size} warningLimit={3} />);
         const alert = screen.getByRole('alert');
-        expect(alert).toHaveClass('MuiAlert-standardInfo');
-        expect(alert).toHaveTextContent('cellCount.infoText: 1/5');
-    });
-
-    it('shows warning severity when size is at the warning limit', () => {
-        render(<CellCount maximumSize={5} size={3} warningLimit={3} />);
-        const alert = screen.getByRole('alert');
-        expect(alert).toHaveClass('MuiAlert-standardWarning');
-        expect(alert).toHaveTextContent('cellCount.warningText: 3/5');
-    });
-
-    it('shows warning severity when size is above warning but below max', () => {
-        render(<CellCount maximumSize={5} size={4} warningLimit={3} />);
-        const alert = screen.getByRole('alert');
-        expect(alert).toHaveClass('MuiAlert-standardWarning');
-        expect(alert).toHaveTextContent('cellCount.warningText: 4/5');
-    });
-
-    it('shows error severity when size exceeds maximum', () => {
-        render(<CellCount maximumSize={5} size={6} warningLimit={3} />);
-        const alert = screen.getByRole('alert');
-        expect(alert).toHaveClass('MuiAlert-standardError');
-        expect(alert).toHaveTextContent('cellCount.dangerText: 6/5');
+        expect(alert).toHaveClass(`MuiAlert-standard${severity}`);
+        expect(alert).toHaveTextContent(`cellCount.${text}: ${size}/5`);
     });
 
     it('wraps alert in an aria-live polite region', () => {
