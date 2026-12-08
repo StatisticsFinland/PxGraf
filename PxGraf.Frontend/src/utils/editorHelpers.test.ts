@@ -202,7 +202,7 @@ describe('getVisualizationOptionsForType tests', () => {
     it('Should return undefined if type not found', () => {
         const mockVisualizationOptions: IVisualizationOptions[] = [];
         const result = getVisualizationOptionsForVisualizationType(mockVisualizationOptions, VisualizationType.LineChart);
-        expect(result).toEqual(undefined);
+        expect(result).toBeUndefined();
     });
 
     it('Should return undefined when options is null', () => {
