@@ -15,10 +15,10 @@ Prerequisite: the human must confirm that the PR review passed for the current c
 
 Return two or three distinct outputs, in this order:
 1. **Title:** the one-line title as plain text.
-2. **Description:** the PR description as raw Markdown inside a single fenced code block labeled `markdown`, ready to be copied directly. Include only the PR description inside this block; do not render it elsewhere.
+2. **Description:** the PR description as raw Markdown inside a single fenced code block labeled `markdown`, ready to be copied directly. Limit the description to 4,000 characters, including Markdown formatting; prioritize essential purpose, changes, risk/review guidance, and test coverage. Include only the PR description inside this block; do not render it elsewhere.
 3. **Comment (optional):** include when required comparison warnings or exclusion disclosures need to be reported, or when relevant extra information/context would make the title or description excessively long if included there. Format it as raw Markdown inside a single fenced code block labeled `markdown`. Omit this output when there is nothing to report.
 
-Keep the PR description focused on purpose, changes, risk, review targets, and test coverage. Do not include commit IDs/SHAs, commit subjects or history, branch/base/merge-base details, or working-tree/index status in the title or description. Put required comparison warnings and exclusion disclosures in the optional comment, outside the PR description. Keep any limitations that materially affect understanding or reviewing the changes in the description.
+Keep the PR description focused on purpose, changes, risk, review targets, and test coverage. Do not duplicate information across outputs. Do not include commit IDs/SHAs, commit subjects or history, branch/base/merge-base details, or working-tree/index status in the title or description. Put required comparison warnings and exclusion disclosures in the optional comment, outside the PR description. Keep any limitations that materially affect understanding or reviewing the changes in the description.
 
 For `low` risk:
 
