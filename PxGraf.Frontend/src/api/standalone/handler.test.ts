@@ -114,11 +114,138 @@ describe('standalone API', () => {
         expect(preview).toHaveProperty('metaData.2.values.0.contentComponent.unit.en', 'people');
     });
 
+    it.each([
+        [{ fi: 'Muokattu otsikko' }, { en: 'Population sample', fi: 'Muokattu otsikko', sv: 'Befolkningsexempel' }],
+        [{ fi: '' }, { en: 'Population sample', fi: '', sv: 'Befolkningsexempel' }],
+        [{ fi: undefined, sv: 'Redigerad rubrik' }, { en: 'Population sample', fi: 'Vaestoesimerkki', sv: 'Redigerad rubrik' }],
+    ])('merges header edits for editor contents and preview', async (chartHeaderEdit, expected) => {
+        const editedQuery = { ...query, chartHeaderEdit };
+        const contents = await handleStandaloneRequest('POST', 'creation/editor-contents', JSON.stringify(editedQuery));
+        const preview = await handleStandaloneRequest('POST', 'creation/visualization', JSON.stringify({
+            query: editedQuery, language: 'en', visualizationSettings: { selectedVisualization: VisualizationType.Table },
+        }));
+
+        expect(contents).toHaveProperty('headerText', expected);
+        expect(preview).toHaveProperty('header', expected);
+    });
+
+    it.each([true, false])('maps preview settings to renderer fields when flags are %s', async flag => {
+        const preview = await handleStandaloneRequest('POST', 'creation/visualization', JSON.stringify({
+            query,
+            language: 'en',
+            visualizationSettings: {
+                selectedVisualization: VisualizationType.Table,
+                cutYAxis: flag,
+                matchXLabelsToEnd: flag,
+                defaultSelectableVariableCodes: { Area: ['south'] },
+                multiselectableVariableCode: 'Area',
+            },
+        })) as IQueryVisualizationResponse;
+
+        expect(preview.visualizationSettings).toMatchObject({
+            cutValueAxis: flag,
+            showLastLabel: flag,
+            defaultSelectableVariableCodes: { Area: ['south'] },
+            multiselectableVariableCode: 'Area',
+        });
+        expect(preview.visualizationSettings).not.toHaveProperty('cutYAxis');
+    });
+
+    it('merges partial multilingual name, unit, and source edits with the sample metadata', async () => {
+        const editedQuery = {
+            ...query,
+            variableQueries: {
+                ...query.variableQueries,
+                Measure: {
+                    ...query.variableQueries.Measure,
+                    valueEdits: {
+                        population: {
+                            nameEdit: { fi: 'Muokattu vaesto' },
+                            contentComponent: {
+                                unitEdit: { fi: 'Muokattu yksikko' },
+                                sourceEdit: { fi: 'Muokattu lahde' },
+                            },
+                        },
+                    },
+                },
+            },
+        };
+        const preview = await handleStandaloneRequest('POST', 'creation/visualization', JSON.stringify({
+            query: editedQuery, language: 'en', visualizationSettings: { selectedVisualization: VisualizationType.Table },
+        })) as IQueryVisualizationResponse;
+        const measure = preview.metaData.find(dimension => dimension.code === 'Measure');
+
+        expect(measure?.values[0]).toMatchObject({
+            name: { en: 'Population', fi: 'Muokattu vaesto', sv: 'Befolkning' },
+            contentComponent: {
+                unit: { en: 'people', fi: 'Muokattu yksikko', sv: 'personer' },
+                source: { en: 'Standalone sample', fi: 'Muokattu lahde', sv: 'Exempel' },
+            },
+        });
+    });
+
+    it('keeps virtual unit edits for languages absent from the sample base unit', async () => {
+        const editedQuery = {
+            ...query,
+            variableQueries: {
+                ...query.variableQueries,
+                Measure: {
+                    ...query.variableQueries.Measure,
+                    valueFilter: { type: FilterType.Item, query: ['virtualMeasure'] },
+                    virtualValueDefinitions: [{ type: 'sum', code: 'virtualMeasure', operandCodes: ['population'] }],
+                    valueEdits: {
+                        virtualMeasure: {
+                            contentComponent: { unitEdit: { en: '', fi: 'virtuaaliyksikot' } },
+                        },
+                    },
+                },
+            },
+        };
+        const preview = await handleStandaloneRequest('POST', 'creation/visualization', JSON.stringify({
+            query: editedQuery, language: 'en', visualizationSettings: { selectedVisualization: VisualizationType.Table },
+        })) as IQueryVisualizationResponse;
+        const measure = preview.metaData.find(dimension => dimension.code === 'Measure');
+
+        expect(measure?.values[0].contentComponent?.unit).toEqual({ en: 'people', fi: 'virtuaaliyksikot' });
+    });
+
     it('uses backend sorting codes for sortable visualizations', async () => {
         const contents = await handleStandaloneRequest('POST', 'creation/editor-contents', JSON.stringify(query)) as IEditorContentsResponse;
         const option = contents.visualizationOptions.find(item => item.type === VisualizationType.GroupHorizontalBarChart);
-        expect(option?.sortingOptions.default.map(item => item.code)).toEqual(['descending', 'ascending']);
-        expect(option?.sortingOptions.pivoted.map(item => item.code)).toEqual(['descending', 'ascending']);
+        expect(option?.sortingOptions.default.map(item => item.code)).toEqual(['north', 'south', 'sum', 'no_sorting', 'reversed']);
+        expect(option?.sortingOptions.pivoted).toEqual([]);
+    });
+
+    it.each([
+        [VisualizationType.HorizontalBarChart, ['descending', 'ascending', 'no_sorting', 'reversed']],
+        [VisualizationType.PieChart, ['descending', 'ascending', 'no_sorting']],
+    ])('uses the backend sorting choices for %s', async (type, expectedCodes) => {
+        const contents = await handleStandaloneRequest('POST', 'creation/editor-contents', JSON.stringify(query)) as IEditorContentsResponse;
+        const option = contents.visualizationOptions.find(item => item.type === type);
+
+        expect(option?.sortingOptions.default.map(item => item.code)).toEqual(expectedCodes);
+        expect(option?.sortingOptions.pivoted).toEqual([]);
+    });
+
+    it.each([
+        VisualizationType.GroupHorizontalBarChart,
+        VisualizationType.StackedHorizontalBarChart,
+        VisualizationType.PercentHorizontalBarChart,
+    ])('provides sort choices for each %s pivot layout', async type => {
+        const chartQuery = {
+            ...query,
+            variableQueries: {
+                ...query.variableQueries,
+                Year: { ...query.variableQueries.Year, valueFilter: { type: FilterType.Item, query: ['2022'] } },
+                Area: { ...query.variableQueries.Area, valueFilter: { type: FilterType.All } },
+                Measure: { ...query.variableQueries.Measure, valueFilter: { type: FilterType.All } },
+            },
+        };
+        const contents = await handleStandaloneRequest('POST', 'creation/editor-contents', JSON.stringify(chartQuery)) as IEditorContentsResponse;
+        const option = contents.visualizationOptions.find(item => item.type === type);
+
+        expect(option?.sortingOptions.default.map(item => item.code)).toEqual(['population', 'households', 'sum', 'no_sorting', 'reversed']);
+        expect(option?.sortingOptions.pivoted.map(item => item.code)).toEqual(['north', 'south', 'east', 'sum', 'no_sorting', 'reversed']);
     });
 
     it('uses time as the line chart column and groups the data by area', async () => {
