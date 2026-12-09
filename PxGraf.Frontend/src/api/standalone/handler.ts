@@ -225,6 +225,7 @@ const editorContents = (request: CubeRequest): IEditorContentsResponse => {
             return {
                 ...option,
                 allowManualPivot,
+                allowMultiselect: option.type === VisualizationType.LineChart && dimensions.some(({ selectable }) => selectable),
                 sortingOptions: getSortingOptions(option.type, dimensions, allowManualPivot),
             };
         }),

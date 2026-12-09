@@ -50,8 +50,8 @@ export const visualizationOptions: IVisualizationOptions[] = Object.values(Visua
     return {
         type,
         allowManualPivot: false,
-        allowMultiselect: type === VisualizationType.LineChart || type === VisualizationType.Table,
-        allowShowingDataPoints: type !== VisualizationType.Table,
+        allowMultiselect: type === VisualizationType.LineChart,
+        allowShowingDataPoints: type === VisualizationType.VerticalBarChart,
         allowCuttingYAxis: type === VisualizationType.LineChart || type === VisualizationType.ScatterPlot,
         allowMatchXLabelsToEnd: type === VisualizationType.VerticalBarChart,
         allowSetMarkerScale: type === VisualizationType.ScatterPlot,
