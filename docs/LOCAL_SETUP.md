@@ -110,6 +110,8 @@ This will also build the frontend.
 
 Standalone mode is available only through the explicit development command. It provides a sample database and table, simulated visualization responses, and in-memory saved queries (including draft and archive actions). Saved queries reset on refresh; chart values and publication results are illustrative, not real backend calculations. The standalone mock code is omitted from production builds, even when the build uses `--mode standalone`.
 
+The frontend npm overrides for `glob` and `test-exclude`'s `minimatch` address vulnerabilities in Jest's coverage tooling. The `minimatch` overrides also hold tooling to a mature patched release. Revisit them when upstream dependencies support patched versions, and run the frontend CI tests with coverage after changing them.
+
 ## Unit tests
 Both the backend and the frontend have unit tests. The backend tests can be run by running `dotnet test` in the solution folder or using Visual Studio test explorer. The frontend tests can be run by running `npm run test` in the PxGraf.Frontend folder.
 

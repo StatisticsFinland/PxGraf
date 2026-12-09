@@ -114,6 +114,38 @@ describe('standalone API', () => {
         expect(preview).toHaveProperty('metaData.2.values.0.contentComponent.unit.en', 'people');
     });
 
+    it('only enables chart controls supported by the production API', async () => {
+        const contents = await handleStandaloneRequest('POST', 'creation/editor-contents', JSON.stringify(query));
+        const options = (contents as IEditorContentsResponse).visualizationOptions;
+
+        expect(options.find(option => option.type === VisualizationType.LineChart)).toMatchObject({
+            allowMultiselect: false, allowShowingDataPoints: false,
+        });
+        expect(options.find(option => option.type === VisualizationType.Table)).toMatchObject({
+            allowMultiselect: false, allowShowingDataPoints: false,
+        });
+        expect(options.find(option => option.type === VisualizationType.VerticalBarChart)).toMatchObject({
+            allowMultiselect: false, allowShowingDataPoints: true,
+        });
+        expect(options.find(option => option.type === VisualizationType.ScatterPlot)).toMatchObject({
+            allowMultiselect: false, allowShowingDataPoints: false,
+        });
+    });
+
+    it('enables line-chart multiselect when a dimension is selectable', async () => {
+        const selectableQuery = {
+            ...query,
+            variableQueries: {
+                ...query.variableQueries,
+                Area: { ...query.variableQueries.Area, selectable: true },
+            },
+        };
+        const contents = await handleStandaloneRequest('POST', 'creation/editor-contents', JSON.stringify(selectableQuery));
+        const options = (contents as IEditorContentsResponse).visualizationOptions;
+
+        expect(options.find(option => option.type === VisualizationType.LineChart)).toHaveProperty('allowMultiselect', true);
+    });
+
     it.each([
         [{ fi: 'Muokattu otsikko' }, { en: 'Population sample', fi: 'Muokattu otsikko', sv: 'Befolkningsexempel' }],
         [{ fi: '' }, { en: 'Population sample', fi: '', sv: 'Befolkningsexempel' }],
