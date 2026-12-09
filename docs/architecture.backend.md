@@ -36,8 +36,6 @@ Rule-based engine that determines which visualization types are valid for a give
 | `ChartSpecificLimits/*Check.cs` | Per-chart-type rules (VerticalBarChart, LineChart, PieChart, ScatterPlot, PyramidChart, Table, stacked/grouped/horizontal/percent variants) |
 | `ChartSelectionLimits`, `ChartTypeLimits` | JSON-configurable dimension limits |
 
-Time regularity is evaluated from the selected output time codes, not the interval of the complete table metadata. A consecutive selection from an irregular table can therefore satisfy line-chart rules; a selection with gaps remains irregular. Selectable dimensions are treated as single-valued by these rules.
-
 Supported chart types (enum `VisualizationType`): VerticalBarChart, GroupVerticalBarChart, StackedVerticalBarChart, PercentVerticalBarChart, HorizontalBarChart, GroupHorizontalBarChart, StackedHorizontalBarChart, PercentHorizontalBarChart, PyramidChart, PieChart, LineChart, ScatterPlot, Table.
 
 ## Models
