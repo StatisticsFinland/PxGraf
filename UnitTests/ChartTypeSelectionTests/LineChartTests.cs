@@ -1,10 +1,19 @@
 ﻿using NUnit.Framework;
+using Px.Utils.Language;
+using Px.Utils.Models;
+using Px.Utils.Models.Data.DataValue;
+using Px.Utils.Models.Metadata;
+using Px.Utils.Models.Metadata.Dimensions;
 using Px.Utils.Models.Metadata.Enums;
 using PxGraf.ChartTypeSelection.ChartSpecificLimits;
 using PxGraf.ChartTypeSelection.JsonObjects;
 using PxGraf.ChartTypeSelection;
 using PxGraf.Enums;
+using PxGraf.Models.Metadata;
+using PxGraf.Models.Queries;
 using System.Collections.Generic;
+using System.Linq;
+using TimeInterval = Px.Utils.Models.Metadata.Enums.TimeDimensionInterval;
 
 namespace UnitTests.ChartTypeSelectionTests
 {
@@ -55,6 +64,63 @@ namespace UnitTests.ChartTypeSelectionTests
             if (reasons.Count > 0) msg = reasons[0].ToString();
 
             Assert.That(reasons.Count, Is.EqualTo(0), msg);
+        }
+
+        [Test]
+        public void ContinuousSelectionFromIrregularTimeMetadata_AllowsLineChart()
+        {
+            (MatrixQuery query, Matrix<DecimalDataValue> matrix) = BuildTimeSelection(
+                ["2010", "2011", "2013", "2014", "2015"], TimeInterval.Irregular,
+                new ItemFilter(["2013", "2014", "2015"]));
+
+            Assert.That(ChartTypeSelector.Selector.GetValidChartTypes(query, matrix), Does.Contain(VisualizationType.LineChart));
+        }
+
+        private static IEnumerable<TestCaseData> TimeSelectionCases()
+        {
+            string[] irregularYears = ["2010", "2011", "2013", "2014", "2015"];
+            yield return new TestCaseData(irregularYears, TimeInterval.Irregular, new TopFilter(3), false).SetName("TopFilterSelectsContinuousYears");
+            yield return new TestCaseData(irregularYears, TimeInterval.Irregular, new FromFilter("2013"), false).SetName("FromFilterSelectsContinuousYears");
+            yield return new TestCaseData(irregularYears, TimeInterval.Irregular, new AllFilter(), true).SetName("AllFilterRetainsGap");
+            yield return new TestCaseData(irregularYears, TimeInterval.Irregular, new ItemFilter(["2011", "2013", "2014"]), true).SetName("SelectionSpanningMetadataGapIsIrregular");
+            yield return new TestCaseData(new[] { "2010", "2011", "2012", "2013" }, TimeInterval.Year, new ItemFilter(["2010", "2012", "2013"]), true).SetName("GapInSelectionFromRegularMetadataIsIrregular");
+            yield return new TestCaseData(new[] { "2013M01", "2013M03", "2013M04", "2013M05" }, TimeInterval.Irregular, new TopFilter(3), false).SetName("ContinuousMonthsFromIrregularMetadata");
+            yield return new TestCaseData(new[] { "unknown1", "unknown2" }, TimeInterval.Irregular, new AllFilter(), true).SetName("UnrecognizedTimeCodesRemainIrregular");
+        }
+
+        [TestCaseSource(nameof(TimeSelectionCases))]
+        public void TimeRegularityReflectsSelectedValues(string[] codes, TimeInterval interval, IValueFilter filter, bool irregular)
+        {
+            (MatrixQuery query, Matrix<DecimalDataValue> matrix) = BuildTimeSelection(codes, interval, filter);
+            VisualizationTypeSelectionObject input = VisualizationTypeSelectionObject.FromQueryAndMatrix(query, matrix);
+            Assert.That(input.Dimensions.Single(d => d.Type == DimensionType.Time).IsIrregular, Is.EqualTo(irregular));
+
+            var reasons = ChartTypeSelector.Selector.GetRejectionReasons(query, matrix)[VisualizationType.LineChart];
+            if (irregular)
+                Assert.That(reasons.Select(reason => reason.Reason), Does.Contain(RejectionReason.IrregularTimeNotAllowed));
+            else
+                Assert.That(reasons, Is.Empty);
+        }
+
+        private static (MatrixQuery, Matrix<DecimalDataValue>) BuildTimeSelection(string[] codes, TimeInterval interval, IValueFilter filter)
+        {
+            List<DimensionParameters> dimensions =
+            [
+                new(DimensionType.Time, codes.Length),
+                new(DimensionType.Content, 1)
+            ];
+            MatrixQuery query = TestDataCubeBuilder.BuildTestCubeQuery(dimensions);
+            query.DimensionQueries["variable-0"].ValueFilter = filter;
+
+            MultilanguageString name = new("fi", "Time");
+            TimeDimension time = new("variable-0", name, [],
+                [.. codes.Select(code => new DimensionValue(code, name))], interval);
+            Dimension content = TestDataCubeBuilder.BuildTestDimension("variable-1", dimensions[1], ["fi"]);
+            MatrixMetadata completeMetadata = new("fi", ["fi"], [time, content], []);
+            IReadOnlyMatrixMetadata selectedMetadata = completeMetadata.FilterDimensionValues(query);
+            Matrix<DecimalDataValue> matrix = new(selectedMetadata,
+                TestDataCubeBuilder.BuildTestMatrix([new(DimensionType.Time, selectedMetadata.Dimensions[0].Values.Count), dimensions[1]]).Data);
+            return (query, matrix);
         }
 
         /// <summary>
