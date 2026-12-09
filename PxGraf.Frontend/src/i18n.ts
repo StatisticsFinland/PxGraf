@@ -1,8 +1,7 @@
 /* istanbul ignore file */
 
 import i18n from "i18next";
-import detector from "i18next-browser-languagedetector";
-import { initReactI18next } from "react-i18next";
+import { initializeI18n } from "./i18nBootstrap";
 
 interface TranslationContent {
     [key: string]: unknown;
@@ -40,18 +39,7 @@ async function loadTranslations() {
 
 async function initI18n() {
     const { resources, availableLanguages } = await loadTranslations();
-    i18n.on('languageChanged', (lng) => { document.documentElement.setAttribute('lang', lng); });
-
-    i18n
-        .use(detector)
-        .use(initReactI18next)
-        .init({
-            resources,
-            fallbackLng: availableLanguages[0],
-            interpolation: {
-                escapeValue: false, //Html encoding is handled by react
-            }
-        });
+    await initializeI18n(i18n, resources, availableLanguages);
 }
 
 initI18n();
