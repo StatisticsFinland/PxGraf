@@ -101,8 +101,7 @@ namespace PxGraf.ChartTypeSelection
             public int? NumberOfUnits { get; private set; }
 
             /// <summary>
-            /// Only time dimensions can be consecutive or irregular. IE: cons: 2020, 2021, 2022 and irregular: 2020, 2022, 2023
-            /// True if the dimension is a time dimension and has irregular values, false if the time dimension has consecutive values.
+            /// True if the selected time values are irregular; false if they are consecutive or the dimension is selectable.
             /// null when the dimension is not a time dimension.
             /// </summary>
             public bool? IsIrregular { get; private set; }
@@ -141,7 +140,7 @@ namespace PxGraf.ChartTypeSelection
                 else if (dimension.Type == DimensionType.Time && dimension is TimeDimension timeDim)
                 {
                     result.IsIrregular = !query.Selectable &&
-                        (timeDim.Interval == TimeDimensionInterval.Irregular || TimeDimensionInterval.Irregular == Data.TimeDimensionIntervalParser.DetermineIntervalFromCodes(timeDim.Values.Codes));
+                        TimeDimensionInterval.Irregular == Data.TimeDimensionIntervalParser.DetermineIntervalFromCodes(timeDim.Values.Codes);
                 }
 
                 return result;
