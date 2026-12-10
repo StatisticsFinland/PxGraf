@@ -1,13 +1,13 @@
 {
   "name": "pxgraf",
-  "version": "2.8.11",
+  "version": "2.8.12",
   "private": true,
   "dependencies": {
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.0",
     "@mui/icons-material": "^7.3.11",
     "@mui/material": "^7.3.11",
-    "@statisticsfinland/pxvisualizer": "^1.4.13",
+    "@statisticsfinland/pxvisualizer": "^1.4.15",
     "@tanstack/react-query": "^5.108.4",
     "@types/lodash": "^4.17.28",
     "i18next": "^26.7.2",
