@@ -264,8 +264,126 @@ namespace UnitTests.ControllerTests.SqControllerTests
                 Times.Once);
         }
 
-        [Test]
-        public async Task GetSavedQueryAsyncTest_StaleTableLayout_SetsRecoveredWithChanges()
+        private static IEnumerable<TestCaseData> UnchangedTableLayouts()
+        {
+            string[][] orders =
+            [
+                ["content", "time", "other"],
+                ["content", "other", "time"],
+                ["time", "content", "other"],
+                ["time", "other", "content"],
+                ["other", "content", "time"],
+                ["other", "time", "content"]
+            ];
+            (int TimeValues, int OtherValues, bool OtherSelectable)[] selections =
+            [
+                (3, 1, false),
+                (3, 2, false),
+                (3, 2, true),
+                (1, 1, false)
+            ];
+
+            foreach (string[] order in orders)
+            {
+                for (int rowCount = 0; rowCount <= order.Length; rowCount++)
+                {
+                    foreach (var selection in selections)
+                    {
+                        yield return new TestCaseData(
+                            new Layout([.. order.Take(rowCount)], [.. order.Skip(rowCount)]),
+                            selection.TimeValues,
+                            selection.OtherValues,
+                            selection.OtherSelectable)
+                            .SetName($"UnchangedTable_{string.Join("_", order)}_Rows{rowCount}_Time{selection.TimeValues}_Other{selection.OtherValues}_Selectable{selection.OtherSelectable}");
+                    }
+                }
+            }
+        }
+
+        [TestCaseSource(nameof(UnchangedTableLayouts))]
+        public async Task GetSavedQueryAsyncTest_UnchangedTableWithSingleValueDimensions_DoesNotReportRecovery(
+            Layout layout,
+            int timeValues,
+            int otherValues,
+            bool otherSelectable)
+        {
+            Mock<ICachedDatasource> mockCachedDatasource = new();
+            Mock<ISqFileInterface> mockSqFileInterface = new();
+            string testQueryId = "aaa-bbb-111-222-333";
+            List<DimensionParameters> dimensionParameters =
+            [
+                new DimensionParameters(DimensionType.Content, 1) { Name = "content", ValueFilter = new ItemFilter(["value-0"]) },
+                new DimensionParameters(DimensionType.Time, 5) { Name = "time", ValueFilter = new TopFilter(timeValues) },
+                new DimensionParameters(DimensionType.Other, 2)
+                {
+                    Name = "other",
+                    ValueFilter = new ItemFilter([.. Enumerable.Range(0, otherValues).Select(index => $"value-{index}")]),
+                    Selectable = otherSelectable
+                }
+            ];
+            Dictionary<string, List<string>> defaults = otherSelectable
+                ? new() { ["other"] = ["value-1"] }
+                : null;
+            SavedQuery savedQuery = TestDataCubeBuilder.BuildTestSavedQuery(
+                dimensionParameters,
+                false,
+                new TableVisualizationSettings(layout, defaults));
+
+            mockCachedDatasource.Setup(x => x.GetMatrixMetadataCachedAsync(It.IsAny<PxTableReference>()))
+                .ReturnsAsync(TestDataCubeBuilder.BuildTestMeta(dimensionParameters));
+            mockCachedDatasource.Setup(x => x.GetMatrixCachedAsync(It.IsAny<PxTableReference>(), It.IsAny<IReadOnlyMatrixMetadata>()))
+                .ReturnsAsync(TestDataCubeBuilder.BuildTestMatrix(dimensionParameters));
+            mockSqFileInterface.Setup(x => x.SavedQueryExists(testQueryId, It.IsAny<string>())).ReturnsAsync(true);
+            mockSqFileInterface.Setup(x => x.ReadSavedQueryFromFile(testQueryId, It.IsAny<string>())).ReturnsAsync(savedQuery);
+            SqController controller = new(
+                mockCachedDatasource.Object,
+                mockSqFileInterface.Object,
+                Mock.Of<ILogger<SqController>>(),
+                Mock.Of<IAuditLogService>(),
+                Mock.Of<IPublicationWebhookService>(),
+                Mock.Of<IVirtualValueValidationService>(),
+                Mock.Of<IVirtualValueComputationService>());
+
+            ActionResult<SaveQueryParams> result = await controller.GetSavedQueryAsync(testQueryId);
+
+            Assert.That(result.Value, Is.Not.Null);
+            Assert.That(result.Value!.RecoveredWithChanges, Is.False);
+            Assert.That(result.Value.Settings.SelectedVisualization, Is.EqualTo(VisualizationType.Table));
+            Assert.That(result.Value.Settings.RowDimensionCodes, Does.Contain("content"));
+            Assert.That(result.Value.Settings.ColumnDimensionCodes, Does.Not.Contain("content"));
+            List<string> multivalueCodes = [];
+            if (timeValues > 1) multivalueCodes.Add("time");
+            if (otherValues > 1 && !otherSelectable) multivalueCodes.Add("other");
+            Assert.That(result.Value.Settings.RowDimensionCodes.Where(multivalueCodes.Contains),
+                Is.EqualTo(layout.RowDimensionCodes.Where(multivalueCodes.Contains)));
+            Assert.That(result.Value.Settings.RowDimensionCodes.Concat(result.Value.Settings.ColumnDimensionCodes),
+                Is.EquivalentTo(layout.RowDimensionCodes.Concat(layout.ColumnDimensionCodes)));
+            Assert.That(result.Value.Settings.ColumnDimensionCodes,
+                Is.EqualTo(layout.ColumnDimensionCodes.Where(multivalueCodes.Contains)));
+            Assert.That(result.Value.Settings.DefaultSelectableDimensionCodes, Is.EqualTo(defaults));
+            foreach (string code in savedQuery.Query.DimensionQueries.Keys)
+            {
+                Assert.That(result.Value.Query.DimensionQueries[code].ValueFilter,
+                    Is.SameAs(savedQuery.Query.DimensionQueries[code].ValueFilter));
+                Assert.That(result.Value.Query.DimensionQueries[code].Selectable,
+                    Is.EqualTo(savedQuery.Query.DimensionQueries[code].Selectable));
+            }
+        }
+
+        private static IEnumerable<TestCaseData> StaleTableLayouts()
+        {
+            yield return new TestCaseData(new Layout(["obsolete"], ["content"])).SetName("TableLayout_ObsoleteAndMissingDimensions");
+            yield return new TestCaseData(new Layout(["time", "other"], [])).SetName("TableLayout_MissingSingleValueDimension");
+            yield return new TestCaseData(new Layout(["content", "other"], [])).SetName("TableLayout_MissingMultivalueDimension");
+            yield return new TestCaseData(new Layout(["content", "content", "time", "other"], [])).SetName("TableLayout_DuplicateSingleValueRows");
+            yield return new TestCaseData(new Layout(["content", "time", "other"], ["content"])).SetName("TableLayout_DuplicateSingleValueAcrossAxes");
+            yield return new TestCaseData(new Layout(["content", "time", "other"], ["time"])).SetName("TableLayout_DuplicateMultivalueAcrossAxes");
+            yield return new TestCaseData(new Layout(["content"], ["time", "time", "other"])).SetName("TableLayout_DuplicateMultivalueColumns");
+            yield return new TestCaseData(new Layout(null, null)).SetName("TableLayout_MissingAxes");
+        }
+
+        [TestCaseSource(nameof(StaleTableLayouts))]
+        public async Task GetSavedQueryAsyncTest_StaleTableLayout_SetsRecoveredWithChanges(Layout layout)
         {
             Mock<ICachedDatasource> mockCachedDatasource = new();
             Mock<ISqFileInterface> mockSqFileInterface = new();
@@ -277,14 +395,14 @@ namespace UnitTests.ControllerTests.SqControllerTests
             string testQueryId = "aaa-bbb-111-222-333";
             List<DimensionParameters> dimensionParameters =
             [
-                new DimensionParameters(DimensionType.Content, 2) { Name = "content" },
+                new DimensionParameters(DimensionType.Content, 1) { Name = "content" },
                 new DimensionParameters(DimensionType.Time, 2) { Name = "time" },
                 new DimensionParameters(DimensionType.Other, 2) { Name = "other" }
             ];
             SavedQuery savedQuery = TestDataCubeBuilder.BuildTestSavedQuery(
                 dimensionParameters,
                 false,
-                new TableVisualizationSettings(new Layout(["obsolete"], ["content"])));
+                new TableVisualizationSettings(layout));
 
             mockCachedDatasource.Setup(x => x.GetMatrixMetadataCachedAsync(It.IsAny<PxTableReference>()))
                 .ReturnsAsync(TestDataCubeBuilder.BuildTestMeta(dimensionParameters));
