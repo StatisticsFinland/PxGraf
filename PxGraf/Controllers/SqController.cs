@@ -666,7 +666,8 @@ namespace PxGraf.Controllers
                 string? eliminationCode = dimension.GetEliminationValueCode();
                 string? defaultCode = eliminationCode is not null && dimension.ValueCodes.Contains(eliminationCode)
                     ? eliminationCode
-                    : dimension.ValueCodes.FirstOrDefault();
+                    : null;
+                defaultCode ??= dimension.ValueCodes.Count > 0 ? dimension.ValueCodes[0] : null;
                 valueFilter = new ItemFilter(defaultCode is null ? [] : [defaultCode]);
             }
 
@@ -730,8 +731,14 @@ namespace PxGraf.Controllers
                 rowDimensionCodes.AddRange(meta.Dimensions
                     .Select(dimension => dimension.Code)
                     .Where(code => !multivalueDimensionCodes.Contains(code)));
-                changed |= !(settings.RowDimensionCodes ?? []).SequenceEqual(rowDimensionCodes) ||
-                    !(settings.ColumnDimensionCodes ?? []).SequenceEqual(columnDimensionCodes);
+                // Reordering or moving single-value/selectable dimensions between axes does not indicate lost metadata.
+                IReadOnlyList<string> originalRowCodes = settings.RowDimensionCodes ?? [];
+                IReadOnlyList<string> originalColumnCodes = settings.ColumnDimensionCodes ?? [];
+                changed |= !originalRowCodes.Concat(originalColumnCodes).Order(StringComparer.Ordinal)
+                        .SequenceEqual(rowDimensionCodes.Concat(columnDimensionCodes).Order(StringComparer.Ordinal)) ||
+                    !originalRowCodes.Where(multivalueDimensionCodes.Contains)
+                        .SequenceEqual(rowDimensionCodes.Where(multivalueDimensionCodes.Contains)) ||
+                    !originalColumnCodes.Where(multivalueDimensionCodes.Contains).SequenceEqual(columnDimensionCodes);
                 settings.RowDimensionCodes = rowDimensionCodes;
                 settings.ColumnDimensionCodes = columnDimensionCodes;
             }

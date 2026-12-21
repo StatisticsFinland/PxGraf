@@ -110,12 +110,9 @@ namespace PxGraf.Services
 
                 foreach (string operand in def.GetOperandCodes())
                 {
-                    if (virtualCodes.Contains(operand))
+                    if (virtualCodes.Contains(operand) && dependencies[def.Code].Add(operand))
                     {
-                        if (dependencies[def.Code].Add(operand))
-                        {
-                            inDegree[def.Code]++;
-                        }
+                        inDegree[def.Code]++;
                     }
                 }
             }
