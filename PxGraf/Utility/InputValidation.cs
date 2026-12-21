@@ -9,7 +9,7 @@ namespace PxGraf.Utility
         public static bool ValidateSqIdString(string idString)
         {
             if (string.IsNullOrEmpty(idString)) return false;
-            else return SqIdValidationRegex().Match(idString).Success;
+            else return SqIdValidationRegex().IsMatch(idString);
         }
 
         [GeneratedRegex("^[a-zA-Z0-9-]*$")]

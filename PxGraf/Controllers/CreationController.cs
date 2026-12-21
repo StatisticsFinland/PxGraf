@@ -343,7 +343,7 @@ namespace PxGraf.Controllers
                 foreach (KeyValuePair<VisualizationType, IReadOnlyList<ChartRejectionInfo>> reasonKvp in
                     ChartTypeSelector.Selector.GetRejectionReasons(query, matrix))
                 {
-                    if (reasonKvp.Value.Any())
+                    if (reasonKvp.Value.Count > 0)
                     {
                         Dictionary<string, string> translations = [];
                         foreach (string language in Localization.GetAllAvailableLanguages())

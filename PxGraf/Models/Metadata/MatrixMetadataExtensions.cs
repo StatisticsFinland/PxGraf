@@ -142,7 +142,7 @@ namespace PxGraf.Models.Metadata
         public static IReadOnlyDimension? GetLargestMultivalueDimension(this IReadOnlyMatrixMetadata meta)
         {
             IReadOnlyList<IReadOnlyDimension> multiselects = GetSortedMultivalueDimensions(meta);
-            return multiselects != null && multiselects.Any() ? multiselects[0] : null;
+            return multiselects != null && multiselects.Count > 0 ? multiselects[0] : null;
 
         }
 
